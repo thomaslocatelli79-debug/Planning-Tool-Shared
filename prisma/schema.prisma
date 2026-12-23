@@ -1,0 +1,1088 @@
+// =============================================================================
+// Planning Tool - data model
+// =============================================================================
+// NOTA TECNICA IMPORTANTE (verificata su Prisma docs, ORM 6.19.3)
+// SQLite non ha enum nativi ne' liste scalari. Da Prisma 6.2.0 il client supporta
+// comunque `enum` (colonna TEXT, enforcement solo a livello Prisma Client) e `Json`.
+// `String[]` resta non supportato (solo PostgreSQL).
+//
+// Scelta attuale: i campi a valori chiusi restano String, con i valori ammessi
+// in src/lib/domain/enums.ts e validati con Zod. Si puo' migrare a `enum` Prisma
+// senza cambiare il tipo fisico in SQLite. Le liste brevi (competenze, tipologie)
+// restano stringhe separate da "|" (src/lib/utils/list.ts). Gli array JSON
+// (preparazioni, mezzi, attivita') usano il tipo Prisma `Json`.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Ruoli e utenti
+// -----------------------------------------------------------------------------
+
+/// Tabella di lookup dei ruoli applicativi. Il codice e' la chiave usata da
+/// User.role e dal motore di autorizzazioni server-side.
+model Role {
+  code        String   @id
+  label       String
+  description String
+  sortOrder   Int      @default(0)
+  isSystem    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  username            String    @unique
+  fullName            String
+  phone               String?
+  passwordHash        String
+  role                String
+  supplierId          String?
+  isActive            Boolean   @default(true)
+  mustChangePassword  Boolean   @default(false)
+  passwordUpdatedAt   DateTime?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  status              String    @default("ATTIVO")
+  notes               String?
+  createdById         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  roleRef  Role      @relation(fields: [role], references: [code])
+  supplier Supplier? @relation(fields: [supplierId], references: [id])
+
+  sessions           Session[]
+  notifications      Notification[]
+  comments           Comment[]
+  auditLogs          AuditLog[]
+  plannedProjects    Project[]           @relation("ProjectPlanner")
+  createdProjects    Project[]           @relation("ProjectCreatedBy")
+  greenLightProjects Project[]           @relation("ProjectGreenLightBy")
+  contactedProjects  Project[]           @relation("ProjectCustomerContactedBy")
+  communicationProjects Project[]        @relation("ProjectCustomerCommunicationBy")
+  hsConfirmedProjects   Project[]        @relation("ProjectHsConfirmedBy")
+  installerNoteProjects Project[]        @relation("ProjectInstallerNoteBy")
+  readinessUpdates   ReadinessItem[]
+  proposalsCreated   PlanningProposal[]  @relation("ProposalCreatedBy")
+  proposalsAnswered  PlanningProposal[]  @relation("ProposalRespondedBy")
+  assignments        PlanningAssignment[]
+  revisions          PlanningRevision[]
+  issuesCreated      Issue[]             @relation("IssueCreatedBy")
+  issuesResolved     Issue[]             @relation("IssueResolvedBy")
+  activityUpdates    ActivityUpdate[]
+  availabilities     TeamAvailability[]
+  liftEquipments     LiftEquipment[]
+  backups            BackupRecord[]
+  settingsUpdated    AppSetting[]
+  teamsCreated       Team[]
+  returnVisitsCreated ReturnVisit[] @relation("ReturnVisitCreatedBy")
+  returnVisitsOwned   ReturnVisit[] @relation("ReturnVisitOwner")
+  preplanningsCreated Preplanning[] @relation("PreplanningCreatedBy")
+  preferences         UserPreference[]
+  passwordResetRequests PasswordResetRequest[] @relation("PasswordResetUser")
+  passwordResetsHandled PasswordResetRequest[] @relation("PasswordResetHandler")
+  attachmentsCreated  ProjectAttachment[] @relation("AttachmentCreatedBy")
+  overlapAuthorizations PlanningAssignment[] @relation("OverlapAuthorizedBy")
+  recordedInstallationQuantities InstallationQuantity[] @relation("InstallationQuantityRecordedBy")
+
+  @@index([role])
+  @@index([supplierId])
+  @@index([isActive])
+}
+
+/// Richiesta reimpostazione password (senza e-mail: gestita dall'Admin).
+model PasswordResetRequest {
+  id          String    @id @default(cuid())
+  /// Identificativo digitato dall'utente (email/username normalizzato).
+  identifier  String
+  userId      String?
+  status      String    @default("PENDING")
+  requestedAt DateTime  @default(now())
+  handledAt   DateTime?
+  handledById String?
+  note        String?
+  ip          String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user      User? @relation("PasswordResetUser", fields: [userId], references: [id])
+  handledBy User? @relation("PasswordResetHandler", fields: [handledById], references: [id])
+
+  @@index([status, requestedAt])
+  @@index([userId])
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  userId     String
+  expiresAt  DateTime
+  lastSeenAt DateTime  @default(now())
+  ip         String?
+  userAgent  String?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Tentativi di accesso, usati per il rate limit del login.
+model LoginAttempt {
+  id         String   @id @default(cuid())
+  identifier String
+  ip         String?
+  success    Boolean  @default(false)
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, createdAt])
+  @@index([ip, createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// Fornitori, squadre, disponibilita'
+// -----------------------------------------------------------------------------
+
+model Supplier {
+  id              String    @id @default(cuid())
+  code            String    @unique
+  name            String
+  isMainInstaller Boolean   @default(false)
+  contactName     String?
+  phone           String?
+  email           String?
+  city            String?
+  province        String?
+  region          String?
+  notes           String?
+  /// Default operativi v3: 1 squadra, 2 tecnici
+  defaultTeamCount           Int     @default(1)
+  defaultTechniciansPerTeam  Int     @default(2)
+  defaultBaseLocation        String?
+  standardCapacityNote       String?
+  status          String    @default("ATTIVO")
+  isActive        Boolean   @default(true)
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  teams         Team[]
+  users         User[]
+  projects      Project[]
+  returnVisits  ReturnVisit[]
+  preplannings  Preplanning[]
+  installationQuantities InstallationQuantity[]
+
+  @@index([isActive])
+  @@index([status])
+}
+
+model Team {
+  id                  String    @id @default(cuid())
+  code                String    @unique
+  name                String
+  supplierId          String
+  defaultTechnicians  Int       @default(2)
+  leadName            String
+  phone               String?
+  baseCity            String
+  province            String
+  region              String
+  macroArea           String
+  skills              String    @default("")
+  productTypes        String    @default("")
+  notes               String?
+  color               String
+  status              String    @default("ATTIVA")
+  isActive            Boolean   @default(true)
+  deactivatedAt       DateTime?
+  deactivationReason  String?
+  createdById         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  supplier       Supplier             @relation(fields: [supplierId], references: [id])
+  createdBy      User?                @relation(fields: [createdById], references: [id])
+  availabilities TeamAvailability[]
+  assignments    PlanningAssignment[]
+  proposals      PlanningProposal[]
+  revisions      PlanningRevision[]
+  projects       Project[]
+  issues          Issue[]
+  activityUpdates ActivityUpdate[]
+  returnVisits    ReturnVisit[]
+  preplannings    Preplanning[]
+
+  @@index([supplierId])
+  @@index([isActive])
+  @@index([macroArea])
+}
+
+model TeamAvailability {
+  id                String    @id @default(cuid())
+  teamId            String
+  startDate         DateTime
+  endDate           DateTime
+  status            String    @default("DISPONIBILE")
+  technicians       Int       @default(0)
+  reason            String?
+  departureLocation String?
+  returnDate        DateTime?
+  preferredArea     String?
+  notes             String?
+  weekKey           String?
+  /// SERVICE | MALATTIA | FORMAZIONE | FERIE | ALTRO — blocco capacità non-commessa
+  category          String?
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  team      Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  createdBy User? @relation(fields: [createdById], references: [id])
+
+  @@index([teamId, startDate, endDate])
+  @@index([weekKey])
+  @@index([status])
+}
+
+// -----------------------------------------------------------------------------
+// Commesse
+// -----------------------------------------------------------------------------
+
+model Project {
+  id                     String    @id @default(cuid())
+  code                   String    @unique
+  title                  String
+  customerName           String
+  siteAddress            String
+  zipCode                String?
+  city                   String
+  province               String
+  region                 String
+  macroArea              String
+  latitude               Float?
+  longitude              Float?
+  mapsUrl                String?
+  contactName            String?
+  contactPhone           String?
+  contactEmail           String?
+  plannerId              String?
+  supplierId             String?
+  priority               String    @default("NORMALE")
+  customerTargetDate     DateTime?
+  earliestDate           DateTime?
+  latestDate             DateTime?
+  hasContractConstraint  Boolean   @default(false)
+  description            String?
+  externalLink           String?
+
+  status                 String    @default("BOZZA")
+  planningStatus         String    @default("NON_PIANIFICATA")
+  readinessStatus        String    @default("NON_AVVIATA")
+  readinessPercent       Int       @default(0)
+  blockingCount          Int       @default(0)
+
+  customerContacted      Boolean   @default(false)
+  customerContactedAt    DateTime?
+  customerContactedById  String?
+  agreedDate             DateTime?
+
+  assignedTeamId         String?
+  plannedStart           DateTime?
+  plannedEnd             DateTime?
+  technicians            Int?
+  durationDays           Float?
+
+  greenLight             Boolean   @default(false)
+  greenLightAt           DateTime?
+  greenLightById         String?
+  greenLightForced       Boolean   @default(false)
+  greenLightReason       String?
+
+  actualStart            DateTime?
+  actualEnd              DateTime?
+  actualDays             Float?
+  actualTechnicians      Int?
+  finalOutcome           String?
+  finalNote              String?
+
+  firstProposalAt        DateTime?
+  confirmedAt            DateTime?
+  revisionCount          Int       @default(0)
+  postponementCount      Int       @default(0)
+  lastPostponeReason     String?
+
+  /// Preplanning: riservazione capacità non ancora confermata
+  isPreplanning              Boolean  @default(false)
+  preplanningReliability     String   @default("MEDIA")
+  capacityReservationReason  String?
+  customerNotContactedFlag   Boolean  @default(true)
+  installerNotConfirmedFlag  Boolean  @default(true)
+  matrixCategory             String?
+
+  /// Readiness rapida v3 (layer operativo; checklist dettagliata resta in ReadinessItem)
+  simplifiedAccessHsStatus       String  @default("NON_VERIFICATO")
+  electricalPreparationsJson     Json    @default("[]")
+  civilPreparationsJson          Json    @default("[]")
+  otherWorksNote                 String?
+  liftingResponsibility          String  @default("DA_DEFINIRE")
+  liftingEquipmentTypesJson      Json    @default("[]")
+  unloadingResponsibility        String  @default("DA_DEFINIRE")
+  materialStatus                 String  @default("DA_VERIFICARE")
+  simplifiedReadinessResult      String  @default("TO_VERIFY")
+
+  /// Comunicazione cliente v3
+  customerCommunicationStatus    String    @default("NON_CONTATTATO")
+  customerCommunicationDate      DateTime?
+  customerCommunicationNote      String?
+  customerCommunicationNextAt    DateTime?
+  customerCommunicationById      String?
+
+  /// H&S dedicato v4
+  hsSiteAccessStatus             String    @default("DA_VERIFICARE")
+  hsDocsStatus                   String    @default("DA_VERIFICARE")
+  hsConfirmedAt                  DateTime?
+  hsConfirmedById                String?
+  hsNote                         String?
+
+  /// Logistica v4
+  deliveryStatus                 String    @default("DA_DEFINIRE")
+  unloadingStatus                String    @default("DA_DEFINIRE")
+
+  /// Nota condivisa Installatore
+  installerNote                  String?
+  installerNoteAt                DateTime?
+  installerNoteById              String?
+
+  /// Testi "Altro" readiness
+  electricalOtherText            String?
+  civilOtherText                 String?
+  liftingOtherText               String?
+  /// Mezzi Azienda: conferma operativa consegna/disponibilità in cantiere.
+  /// DA_VERIFICARE | CONFERMATO. Obbligatorio per conferma solo se responsabilità = AZIENDA.
+  liftingEquipmentOnSiteStatus   String  @default("DA_VERIFICARE")
+
+  version                Int       @default(1)
+  createdById            String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  archivedAt             DateTime?
+  deletedAt              DateTime?
+
+  planner             User?  @relation("ProjectPlanner", fields: [plannerId], references: [id])
+  createdBy           User?  @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+  greenLightBy        User?  @relation("ProjectGreenLightBy", fields: [greenLightById], references: [id])
+  customerContactedBy User?  @relation("ProjectCustomerContactedBy", fields: [customerContactedById], references: [id])
+  customerCommunicationBy User? @relation("ProjectCustomerCommunicationBy", fields: [customerCommunicationById], references: [id])
+  hsConfirmedBy       User?  @relation("ProjectHsConfirmedBy", fields: [hsConfirmedById], references: [id])
+  installerNoteBy     User?  @relation("ProjectInstallerNoteBy", fields: [installerNoteById], references: [id])
+  supplier            Supplier? @relation(fields: [supplierId], references: [id])
+  assignedTeam        Team?  @relation(fields: [assignedTeamId], references: [id])
+
+  technicalData ProjectTechnicalData?
+  contacts      ProjectContact[]
+  readiness     ReadinessItem[]
+  lifts         LiftEquipment[]
+  proposals     PlanningProposal[]
+  assignments   PlanningAssignment[]
+  revisions     PlanningRevision[]
+  issues        Issue[]
+  updates       ActivityUpdate[]
+  comments      Comment[]
+  notifications Notification[]
+  returnVisits  ReturnVisit[]
+  preplannings  Preplanning[]
+  attachments   ProjectAttachment[]
+  installationQuantities InstallationQuantity[]
+
+  @@index([status])
+  @@index([planningStatus])
+  @@index([readinessStatus])
+  @@index([macroArea])
+  @@index([region])
+  @@index([priority])
+  @@index([plannerId])
+  @@index([supplierId])
+  @@index([assignedTeamId])
+  @@index([plannedStart, plannedEnd])
+  @@index([deletedAt])
+  @@index([customerName])
+  @@index([city])
+  @@index([isPreplanning])
+  @@index([matrixCategory])
+}
+
+model ProjectTechnicalData {
+  id                    String    @id @default(cuid())
+  projectId             String    @unique
+  totalProducts         Int?
+  mainProductType       String?
+  quantitiesNote        String?
+  dimensionsNote        String?
+  handlingComplexity    String?
+  installationType      String?
+  /// v4.1: Rilievo Commerciale | Rilievo PM | Progettato da disegno | Misure da cliente | N/A
+  technicalDefinitionType String?
+  /// JSON array: INSTALLAZIONE, SMONTAGGIO, SMALTIMENTO, COLLAUDO, ALTRO
+  activitiesRequestedJson Json @default("[]")
+  activitiesOtherText   String?
+  dismantlingRequired   Boolean   @default(false)
+  electricalConnections Boolean   @default(false)
+  wiringInterlocks      Boolean   @default(false)
+  testingRequired       Boolean   @default(false)
+  workAtHeight          Boolean   @default(false)
+  heightMeters          Float?
+  workArea              String?
+  siteType              String?
+  specialEnvironment    Boolean   @default(false)
+  specialEnvironmentNote String?
+  allowedHours          String?
+  nightWork             Boolean   @default(false)
+  weekendWork           Boolean   @default(false)
+  suggestedTechnicians  Int?
+  suggestedDurationDays Float?
+  agreedDurationDays    Float?
+  specialSkills         String?
+  technicalNotes        String?
+  status                String    @default("COMPILATA")
+  createdById           String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  deletedAt             DateTime?
+
+  project      Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  productLines ProjectProductLine[]
+}
+
+model ProjectProductLine {
+  id              String    @id @default(cuid())
+  technicalDataId String
+  category        String
+  description     String?
+  quantity        Int       @default(1)
+  width           Float?
+  height          Float?
+  unit            String    @default("mm")
+  complexity      String    @default("MEDIA")
+  estimatedDays   Float?
+  sortOrder       Int       @default(0)
+  status          String    @default("ATTIVA")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  technicalData ProjectTechnicalData @relation(fields: [technicalDataId], references: [id], onDelete: Cascade)
+
+  @@index([technicalDataId])
+}
+
+model ProjectContact {
+  id        String    @id @default(cuid())
+  projectId String
+  name      String
+  roleLabel String?
+  phone     String?
+  email     String?
+  isPrimary Boolean   @default(false)
+  notes     String?
+  status    String    @default("ATTIVO")
+  createdById String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// Readiness operativa
+// -----------------------------------------------------------------------------
+
+model ReadinessItem {
+  id             String    @id @default(cuid())
+  projectId      String
+  code           String
+  label          String
+  sortOrder      Int       @default(0)
+  state          String    @default("GIALLO")
+  responsibility String    @default("AZIENDA")
+  ownerName      String?
+  dueDate        DateTime?
+  confirmedAt    DateTime?
+  note           String?
+  isBlocking     Boolean   @default(true)
+  restricted     Boolean   @default(false)
+  status         String    @default("APERTA")
+  updatedById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation(fields: [updatedById], references: [id])
+
+  @@unique([projectId, code])
+  @@index([projectId, state])
+  @@index([state])
+}
+
+// -----------------------------------------------------------------------------
+// Mezzi di sollevamento
+// -----------------------------------------------------------------------------
+
+model LiftEquipment {
+  id                 String    @id @default(cuid())
+  projectId          String
+  required           Boolean   @default(false)
+  type               String    @default("ALTRO")
+  quantity           Int       @default(1)
+  capacity           String?
+  heightRequired     String?
+  responsibility     String    @default("AZIENDA")
+  providerName       String?
+  scheduledAt        DateTime?
+  status             String    @default("DA_DEFINIRE")
+  confirmationNumber String?
+  contactName        String?
+  contactPhone       String?
+  notes              String?
+  isBlocking         Boolean   @default(true)
+  createdById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id])
+
+  @@index([projectId])
+  @@index([status])
+}
+
+// -----------------------------------------------------------------------------
+// Pianificazione: proposte, assegnazioni, revisioni
+// -----------------------------------------------------------------------------
+
+model PlanningProposal {
+  id             String    @id @default(cuid())
+  projectId      String
+  revisionNumber Int       @default(1)
+  kind           String    @default("PROPOSTA")
+  status         String    @default("IN_ATTESA")
+  teamId         String?
+  startDate      DateTime
+  endDate        DateTime
+  technicians    Int?
+  durationDays   Float?
+  note           String?
+  motivation     String?
+  createdById    String?
+  respondedById  String?
+  respondedAt    DateTime?
+  responseNote   String?
+  supersededAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  project     Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team        Team?                @relation(fields: [teamId], references: [id])
+  createdBy   User?                @relation("ProposalCreatedBy", fields: [createdById], references: [id])
+  respondedBy User?                @relation("ProposalRespondedBy", fields: [respondedById], references: [id])
+  assignments PlanningAssignment[]
+
+  @@index([projectId, revisionNumber])
+  @@index([status])
+  @@index([kind])
+}
+
+model PlanningAssignment {
+  id                  String    @id @default(cuid())
+  projectId           String
+  teamId              String
+  startDate           DateTime
+  endDate             DateTime
+  technicians         Int       @default(2)
+  durationDays        Float     @default(1)
+  status              String    @default("ATTIVA")
+  confirmedByCompany  Boolean   @default(false)
+  confirmedBySupplier Boolean   @default(false)
+  sourceProposalId    String?
+  note                String?
+  version             Int       @default(1)
+  createdById         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  supersededAt        DateTime?
+  deletedAt           DateTime?
+  /// PRIMARY | ADDITIONAL
+  allocationKind      String    @default("PRIMARY")
+  /// Planner-authorized same-team/day overlap with another project
+  authorizedOverlap   Boolean   @default(false)
+  overlapGroupId      String?
+  overlapAuthorizedAt DateTime?
+  overlapAuthorizedById String?
+  replacedAssignmentId String?
+  /// Conflitto operativo (es. team reso indisponibile dall'Installatore)
+  operationalConflict Boolean @default(false)
+  operationalConflictReason String?
+  operationalConflictAt DateTime?
+
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team           Team              @relation(fields: [teamId], references: [id])
+  sourceProposal PlanningProposal? @relation(fields: [sourceProposalId], references: [id])
+  createdBy      User?             @relation(fields: [createdById], references: [id])
+  overlapAuthorizedBy User?        @relation("OverlapAuthorizedBy", fields: [overlapAuthorizedById], references: [id])
+
+  @@index([projectId, status])
+  @@index([teamId, startDate, endDate])
+  @@index([status])
+  @@index([allocationKind])
+  @@index([overlapGroupId])
+  @@index([operationalConflict])
+}
+
+model PlanningRevision {
+  id             String    @id @default(cuid())
+  projectId      String
+  revisionNumber Int
+  label          String
+  changeType     String    @default("PROPOSTA")
+  authorLabel    String
+  teamId         String?
+  teamLabel      String?
+  startDate      DateTime?
+  endDate        DateTime?
+  technicians    Int?
+  durationDays   Float?
+  motivation     String?
+  status         String    @default("REGISTRATA")
+  /// Snapshot pianificazione precedente (CAMBIA PLANNING)
+  previousStartDate   DateTime?
+  previousEndDate     DateTime?
+  previousDurationDays Float?
+  previousTeamId      String?
+  previousTeamLabel   String?
+  reasonCode          String?
+  note                String?
+  linkedIssueId       String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team      Team?   @relation(fields: [teamId], references: [id])
+  createdBy User?   @relation(fields: [createdById], references: [id])
+
+  @@index([projectId, revisionNumber])
+  @@index([linkedIssueId])
+}
+
+// -----------------------------------------------------------------------------
+// Problemi, avanzamento, comunicazione
+// -----------------------------------------------------------------------------
+
+model Issue {
+  id              String    @id @default(cuid())
+  projectId       String
+  teamId          String?
+  category        String
+  severity        String    @default("MEDIA")
+  description     String
+  occurredAt      DateTime  @default(now())
+  responsibility  String    @default("AZIENDA")
+  ownerName       String?
+  requiredAction  String?
+  dueDate         DateTime?
+  status          String    @default("APERTO")
+  impactsPlanning Boolean   @default(false)
+  proposedNewDate DateTime?
+  resolutionNote  String?
+  /// Codice catalogo PROBLEM_RESOLUTION (KPI; testo libero opzionale in resolutionNote)
+  resolutionCategory String?
+  resolvedAt      DateTime?
+  resolvedById    String?
+  /// NONE | REPLAN | RITORNO | SNAG — impatto planning senza doppio conteggio
+  planningImpact  String    @default("NONE")
+  /// RITORNO | SNAG se questo problema ha generato una visita collegata
+  followUpType    String?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  project    Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team       Team?          @relation(fields: [teamId], references: [id])
+  createdBy  User?          @relation("IssueCreatedBy", fields: [createdById], references: [id])
+  resolvedBy User?          @relation("IssueResolvedBy", fields: [resolvedById], references: [id])
+  notifications Notification[]
+
+  @@index([projectId, status])
+  @@index([status])
+  @@index([category])
+  @@index([severity])
+  @@index([planningImpact])
+  @@index([followUpType])
+}
+
+model ActivityUpdate {
+  id              String    @id @default(cuid())
+  projectId       String
+  teamId          String?
+  type            String
+  occurredAt      DateTime  @default(now())
+  note            String?
+  technicians     Int?
+  progressPercent Int?
+  status          String    @default("REGISTRATO")
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team      Team?   @relation(fields: [teamId], references: [id])
+  createdBy User?   @relation(fields: [createdById], references: [id])
+
+  @@index([projectId, occurredAt])
+  @@index([type])
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  userId      String
+  type        String
+  title       String
+  body        String?
+  severity    String    @default("INFORMAZIONE")
+  category    String    @default("INFORMAZIONE")
+  priority    String    @default("NORMALE")
+  dueAt       DateTime?
+  completedAt DateTime?
+  projectId   String?
+  issueId     String?
+  link        String?
+  isRead      Boolean   @default(false)
+  readAt      DateTime?
+  status      String    @default("ATTIVA")
+  emailQueued Boolean   @default(false)
+  emailSentAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issue   Issue?   @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([userId, completedAt])
+  @@index([createdAt])
+  @@index([category])
+  @@index([priority])
+}
+
+model Comment {
+  id          String    @id @default(cuid())
+  projectId   String
+  body        String
+  /// INTERNO_AZIENDA | CONDIVISO_FORNITORE
+  visibility  String    @default("CONDIVISO_FORNITORE")
+  isEdited    Boolean   @default(false)
+  editedAt    DateTime?
+  status      String    @default("PUBBLICATO")
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id])
+
+  @@index([projectId, createdAt])
+  @@index([visibility])
+}
+
+// -----------------------------------------------------------------------------
+// Sistema: audit, impostazioni, backup
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  userLabel   String
+  action      String
+  entity      String
+  entityId    String?
+  entityLabel String?
+  summary     String
+  details     String?
+  ip          String?
+  status      String   @default("OK")
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+  @@index([action])
+  @@index([userId])
+}
+
+model AppSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  label       String
+  description String?
+  group       String   @default("GENERALE")
+  valueType   String   @default("TESTO")
+  status      String   @default("ATTIVA")
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+}
+
+model BackupRecord {
+  id             String    @id @default(cuid())
+  fileName       String
+  filePath       String
+  sizeBytes      Int       @default(0)
+  status         String    @default("COMPLETATO")
+  kind           String    @default("MANUALE")
+  note           String?
+  errorMessage   String?
+  /// SHA-256 del file locale (hex)
+  sha256         String?
+  /// Percorso secondario (NAS / altro disco) se configurato
+  secondaryPath  String?
+  /// OK | FAILED | SKIPPED | NONE
+  secondaryStatus String?
+  secondaryError  String?
+  secondaryCopiedAt DateTime?
+  createdByLabel String
+  createdById    String?
+  restoredAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id])
+
+  @@index([createdAt])
+}
+
+// -----------------------------------------------------------------------------
+// v2: Preplanning, ritorni/snag, festività, preferenze utente
+// -----------------------------------------------------------------------------
+
+/// Slot di preplanning (prenotazione capacità). Può esistere senza assegnazione
+/// definitiva; alla conversione crea/aggiorna PlanningAssignment.
+model Preplanning {
+  id                      String    @id @default(cuid())
+  projectId               String
+  supplierId              String
+  teamId                  String?
+  startDate               DateTime
+  endDate                 DateTime
+  durationDays            Float     @default(1)
+  technicians             Int       @default(2)
+  priority                String    @default("NORMALE")
+  reliability             String    @default("MEDIA")
+  note                    String?
+  status                  String    @default("PREPLANNED")
+  capacityReservationReason String?
+  customerNotContacted    Boolean   @default(true)
+  installerNotConfirmed   Boolean   @default(true)
+  createdById             String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  deletedAt               DateTime?
+  convertedAt             DateTime?
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  supplier  Supplier @relation(fields: [supplierId], references: [id])
+  team      Team?    @relation(fields: [teamId], references: [id])
+  createdBy User?    @relation("PreplanningCreatedBy", fields: [createdById], references: [id])
+
+  @@index([projectId, status])
+  @@index([supplierId, startDate, endDate])
+  @@index([teamId, startDate, endDate])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+/// Ritorno in cantiere, snag o intervento correttivo collegato a una commessa.
+model ReturnVisit {
+  id              String    @id @default(cuid())
+  projectId       String
+  supplierId      String?
+  teamId          String?
+  issueId         String?
+  /// RITORNO | SNAG | RESIDUO | CORRETTIVO | COMPLETAMENTO_PARZIALE
+  type            String    @default("RITORNO")
+  reason          String
+  description     String?
+  priority        String    @default("NORMALE")
+  durationDays    Float     @default(1)
+  technicians     Int       @default(1)
+  skills          String    @default("")
+  requestedDate   DateTime?
+  plannedStart    DateTime?
+  plannedEnd      DateTime?
+  ownerUserId     String?
+  status          String    @default("DA_PIANIFICARE")
+  /// Costo interno — mai esposto all'Installatore
+  internalCost    Float?
+  outcome         String?
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+  completedAt     DateTime?
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  supplier  Supplier? @relation(fields: [supplierId], references: [id])
+  team      Team?    @relation(fields: [teamId], references: [id])
+  createdBy User?    @relation("ReturnVisitCreatedBy", fields: [createdById], references: [id])
+  owner     User?    @relation("ReturnVisitOwner", fields: [ownerUserId], references: [id])
+  installationQuantities InstallationQuantity[]
+
+  @@index([projectId, status])
+  @@index([supplierId])
+  @@index([teamId, plannedStart, plannedEnd])
+  @@index([type])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+/// Confirmed installed units. Absence of a row means the quantity was not recorded.
+/// quantity 0 is an explicit zero. Planned ProjectProductLine.quantity is never copied here.
+model InstallationQuantity {
+  id            String    @id @default(cuid())
+  projectId     String
+  supplierId    String
+  productCode   String
+  productLabel  String
+  quantity      Int
+  occurredAt    DateTime
+  /// COMPLETION | RETURN_VISIT
+  source        String
+  returnVisitId String?
+  submissionKey String
+  supersedesId  String?
+  recordedById  String?
+  note          String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  project     Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  supplier    Supplier               @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  returnVisit ReturnVisit?           @relation(fields: [returnVisitId], references: [id], onDelete: Restrict)
+  recordedBy  User?                  @relation("InstallationQuantityRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  supersedes  InstallationQuantity?  @relation("InstallationQuantitySupersedes", fields: [supersedesId], references: [id], onDelete: Restrict)
+  supersededBy InstallationQuantity[] @relation("InstallationQuantitySupersedes")
+
+  @@unique([submissionKey, productCode, supplierId])
+  @@index([projectId, deletedAt])
+  @@index([supplierId, occurredAt])
+  @@index([productCode, occurredAt])
+  @@index([returnVisitId])
+  @@index([supersedesId])
+}
+
+/// Festività configurabili per evidenziare i giorni non lavorativi nella matrice.
+model Holiday {
+  id          String   @id @default(cuid())
+  date        DateTime
+  name        String
+  isRecurring Boolean  @default(false)
+  region      String?
+  status      String   @default("ATTIVA")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([date, name])
+  @@index([date])
+}
+
+/// Preferenze UI persistite (viste salvate, filtri matrice, intervallo settimane).
+model UserPreference {
+  id        String   @id @default(cuid())
+  userId    String
+  key       String
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId])
+}
+
+/// Cataloghi personalizzabili (Admin): opzioni dropdown/multi-select.
+/// Soft-disable via isActive — non eliminare opzioni usate storicamente.
+model ConfigOption {
+  id           String    @id @default(cuid())
+  category     String
+  code         String
+  label        String
+  sortOrder    Int       @default(0)
+  isActive     Boolean   @default(true)
+  requiresText Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  @@unique([category, code])
+  @@index([category, isActive, sortOrder])
+  @@index([deletedAt])
+}
+
+/// Metadati allegati operativi. I binari restano nel repository IT esterno.
+model ProjectAttachment {
+  id           String    @id @default(cuid())
+  projectId    String
+  category     String
+  displayName  String
+  externalUrl  String
+  provider     String    @default("EXTERNAL_LINK")
+  visibility   String    @default("INTERNO")
+  mimeHint     String?
+  note         String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation("AttachmentCreatedBy", fields: [createdById], references: [id])
+
+  @@index([projectId, deletedAt])
+  @@index([visibility])
+  @@index([category])
+}

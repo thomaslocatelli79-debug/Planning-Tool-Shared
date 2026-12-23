@@ -1,0 +1,40 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+playwright-report/
+test-results/
+.vitest/
+
+# Dati locali e segreti
+.env
+.env.local
+.env.production
+data/
+backups/
+logs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.pid
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.log
+tsconfig.tsbuildinfo
+next-env.d.ts
+*.sqlite
+*.sqlite3
+*.zip
+.env.*
+!.env.example
+*.exe
+
+# Desktop packaging (artefatti e runtime copiati)
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/
+dist-desktop/

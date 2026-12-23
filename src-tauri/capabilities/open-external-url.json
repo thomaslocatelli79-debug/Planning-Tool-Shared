@@ -1,0 +1,13 @@
+{
+  "identifier": "open-external-url-remote",
+  "description": "Autorizza solo open_external_url dal server loopback della finestra main. La porta resta nel pattern perche' app.json puo' impostarla: il default packaged e' 18765 e non esiste un fallback dinamico. Il comando resta filtrato dall'allowlist HTTPS in Rust.",
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://localhost:*"
+    ]
+  },
+  "permissions": ["allow-open-external-url"]
+}

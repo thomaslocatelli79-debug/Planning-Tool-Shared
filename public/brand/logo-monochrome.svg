@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 64" role="img" aria-label="Planning Tool">
+  <title>Planning Tool (monochrome)</title>
+  <!-- Single-color outline mark #0B1F33 -->
+  <g fill="none" stroke="#0B1F33" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="9.5" y="15.5" width="45" height="39" rx="6.5" stroke-width="3"/>
+    <line x1="9.5" y1="26" x2="54.5" y2="26" stroke-width="3"/>
+    <line x1="22.5" y1="8" x2="22.5" y2="18" stroke-width="3.5"/>
+    <line x1="41.5" y1="8" x2="41.5" y2="18" stroke-width="3.5"/>
+    <g stroke-width="1.75">
+      <line x1="24" y1="31" x2="24" y2="51"/>
+      <line x1="40" y1="31" x2="40" y2="51"/>
+      <line x1="13" y1="38" x2="51" y2="38"/>
+      <line x1="13" y1="45.5" x2="51" y2="45.5"/>
+    </g>
+    <path d="M21 39.5 29.5 48 45 30" stroke-width="4.5"/>
+  </g>
+  <g fill="#0B1F33" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif">
+    <text x="72" y="40" font-size="18" font-weight="700" letter-spacing="-0.02em">Planning Tool</text>
+  </g>
+</svg>

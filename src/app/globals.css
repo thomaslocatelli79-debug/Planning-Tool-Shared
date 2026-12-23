@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+/*
+  Planning Tool — design tokens semantici.
+  Font locali (nessun download esterno).
+*/
+@theme {
+  --font-sans:
+    "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --color-brand-50: oklch(0.97 0.02 250);
+  --color-brand-100: oklch(0.93 0.04 250);
+  --color-brand-600: oklch(0.52 0.16 255);
+  --color-brand-700: oklch(0.45 0.16 255);
+  --color-brand-800: oklch(0.38 0.14 255);
+}
+
+:root {
+  --color-navy: #0b1f33;
+  --color-brand: #2563eb;
+  --color-secondary: #12304d;
+  --color-accent: #0ea5e9;
+  --color-background: #eef2f6;
+  --color-surface: #ffffff;
+  --color-border: #cbd5e1;
+  --color-text: #0f172a;
+  --color-muted: #64748b;
+  --color-success: #059669;
+  --color-warning: #ea580c;
+  --color-danger: #e11d48;
+  --color-info: #0284c7;
+  --color-preplanning: #fbbf24;
+  --color-confirmed: #6ee7b7;
+  --color-green-light: #047857;
+  --color-return: #e11d48;
+  --color-snag: #9f1239;
+  --color-proposal: #7dd3fc;
+  --color-waiting-customer: #bae6fd;
+  --color-to-verify: #fdba74;
+  --color-unavailable: #64748b;
+  --color-completed: #e2e8f0;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background:
+      radial-gradient(1200px 500px at 10% -10%, #dbeafe 0%, transparent 55%),
+      radial-gradient(900px 400px at 100% 0%, #e2e8f0 0%, transparent 50%),
+      var(--color-background);
+    color: var(--color-text);
+    @apply antialiased;
+    font-family: var(--font-sans);
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-600;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+    font-size: 1rem;
+  }
+
+  h1 {
+    @apply text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl;
+  }
+
+  h2 {
+    @apply text-lg font-semibold text-slate-900 sm:text-xl;
+  }
+
+  h3 {
+    @apply text-base font-semibold text-slate-900;
+  }
+
+  table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+}
+
+@layer utilities {
+  .sr-only-focusable:not(:focus):not(:active) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: white !important;
+    color: black !important;
+  }
+
+  .scheda-stampa {
+    max-width: none !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .scheda-stampa-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  a[href]::after {
+    content: none !important;
+  }
+}

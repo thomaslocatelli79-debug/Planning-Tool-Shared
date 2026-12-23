@@ -1,0 +1,13 @@
+{
+  "identifier": "default",
+  "description": "Capability minima della shell Planning Tool",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:webview:allow-set-webview-zoom",
+    "allow-open-external-url"
+  ]
+}

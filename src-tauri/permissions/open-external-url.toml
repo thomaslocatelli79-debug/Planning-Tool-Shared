@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-open-external-url"
+description = "Consente al frontend di invocare open_external_url. Il backend rifiuta gli URL che non superano l'allowlist HTTPS."
+commands.allow = ["open_external_url"]
