@@ -52,15 +52,19 @@ This repository contains the Planning Tool source. It is designed for local or a
 | `public/` | Static assets |
 | `.env.example` | Safe configuration template |
 
-## Prerequisites
+## System requirements
 
-- Windows 10 or Windows 11
-- Windows PowerShell 5.1 or later
-- Node.js 20 or later
-- npm, using the committed `package-lock.json`
-- A free TCP port. The default is 3000.
+| Requirement | Minimum | Verified for this repository |
+|---|---|---|
+| Operating system | Windows 10 or Windows 11 | Windows 10 / Windows 11 |
+| Shell | Windows PowerShell 5.1 or later | Windows PowerShell 5.1 |
+| Node.js | 20.0.0 or later | 24.16.0 |
+| npm | Bundled with Node.js; use `package-lock.json` | 11.13.0 |
+| Disk space | — | At least 10 GB free recommended before install |
 
-Source installation and regression checks for this repository were executed with Node.js 24.16.0 and npm 11.13.0.
+Prisma is pinned to **6.19.3** in the lockfile. A free TCP port is required; the default is `3000`.
+
+Full installation steps, manual procedures and troubleshooting are in [INSTALLATION.md](./INSTALLATION.md).
 
 ## Quick start
 
@@ -69,6 +73,12 @@ Open PowerShell in the repository root, the folder that contains `package.json`:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\scripts\install-windows.ps1
+```
+
+Optional custom port when creating a new `.env`:
+
+```powershell
+.\scripts\install-windows.ps1 -Port 8080
 ```
 
 The process-scoped execution policy lasts only for that PowerShell session.
@@ -91,7 +101,7 @@ Default network binding is loopback (`HOSTNAME=127.0.0.1`). LAN access requires 
 .\scripts\start-production.ps1
 ```
 
-Open `http://127.0.0.1:3000/login`.
+Open `http://127.0.0.1:3000/login` (use the port set in `.env` if different).
 
 Stop with:
 
@@ -103,7 +113,7 @@ Stop with:
 
 ```powershell
 npm ci --include=dev
-npx prisma generate
+.\node_modules\.bin\prisma.cmd generate
 npm run dev
 ```
 
